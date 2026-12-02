@@ -66,7 +66,9 @@ export class ToolRegistry {
       name: t.name,
       description: t.description,
       parameters: t.parameters,
-      ...(t.silent ? { behavior: Behavior.NON_BLOCKING } : {}),
+      // Explicit on both sides: Gemini 3.8 Live defaults to NON_BLOCKING, which
+      // lets the model keep talking before a lookup or call action has answered.
+      behavior: t.silent ? Behavior.NON_BLOCKING : Behavior.BLOCKING,
     }));
   }
 

@@ -91,7 +91,7 @@ export const config = {
 
   gemini: {
     apiKey: mode === 'bot' ? str('GEMINI_API_KEY') : (process.env.GEMINI_API_KEY ?? ''),
-    model: str('GEMINI_MODEL', 'gemini-2.5-flash-native-audio-preview-09-2025'),
+    model: str('GEMINI_MODEL', 'gemini-3.8-live'),
     voice: str('GEMINI_VOICE', 'Aoede'),
     /** Native-audio models reject an explicit code (he-IL included) and detect the language themselves. */
     languageCode: process.env.GEMINI_LANGUAGE?.trim() || null,
