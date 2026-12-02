@@ -4,7 +4,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import { config } from '../config.js';
 import { getStore, type TranscriptTurn, type User } from '../db.js';
 import type { Logger } from '../logger.js';
-import { transcribeCall } from './transcribe.js';
+import { summarizeCall, transcribeCall } from './transcribe.js';
 
 export type { TranscriptTurn };
 
@@ -16,6 +16,8 @@ export interface RequestReport {
   callId: string | null;
   startedAt: Date;
   durationMs: number;
+  /** A two-word headline, written after the call; null until then or when it failed. */
+  summary: string | null;
   /** What the bot saved with save_answer. */
   answers: Record<string, string>;
   transcript: TranscriptTurn[];
@@ -45,6 +47,7 @@ export function formatReport(r: RequestReport): string {
   const other = Object.keys(r.answers).filter((k) => !(k in ANSWER_LABELS));
 
   const lines = [
+    ...(r.summary ? [r.summary, ''] : []),
     `פנייה חדשה מ-${from(r)}`,
     `${when} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} דקות`,
     '',
@@ -58,10 +61,48 @@ export function formatReport(r: RequestReport): string {
   return lines.join('\n');
 }
 
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/**
+ * The same report for a mail client: the headline first, the saved details as
+ * a table, and the transcript as alternating turns so the caller's words are
+ * easy to pick out. Inline styles only — mail clients drop everything else.
+ */
+export function formatReportHtml(r: RequestReport): string {
+  const when = r.startedAt.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
+  const seconds = Math.round(r.durationMs / 1000);
+  const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const known = Object.keys(ANSWER_LABELS).filter((k) => r.answers[k]);
+  const other = Object.keys(r.answers).filter((k) => !(k in ANSWER_LABELS));
+  const fields: [string, string][] = [...known.map((k): [string, string] => [ANSWER_LABELS[k]!, r.answers[k]!]), ...other.map((k): [string, string] => [k, r.answers[k]!])];
+
+  const row = ([label, value]: [string, string]) =>
+    `<tr><td style="padding:4px 0 4px 16px;color:#6b7280;white-space:nowrap;vertical-align:top">${esc(label)}</td><td style="padding:4px 0;white-space:pre-wrap">${esc(value)}</td></tr>`;
+  const turn = (t: TranscriptTurn) => {
+    const caller = t.role === 'caller';
+    return `<div style="margin:0 0 8px;padding:8px 12px;border-radius:8px;background:${caller ? '#eef4f1' : '#f6f6f4'};border-right:3px solid ${caller ? '#2f5d50' : '#c9c9c4'}"><div style="font-size:12px;color:#6b7280;margin-bottom:2px">${caller ? 'מתקשר' : 'מענה'}</div><div style="white-space:pre-wrap${caller ? ';font-weight:bold' : ''}">${esc(t.text.trim())}</div></div>`;
+  };
+
+  return [
+    '<div dir="rtl" style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1f2937;max-width:640px">',
+    r.summary ? `<div style="font-size:24px;font-weight:bold;margin:0 0 6px">${esc(r.summary)}</div>` : '',
+    `<div style="margin:0 0 2px">פנייה חדשה מ-<span dir="auto">${esc(from(r))}</span></div>`,
+    `<div style="color:#6b7280;font-size:13px;margin:0 0 16px">${esc(when)} · ${duration} דקות</div>`,
+    fields.length
+      ? `<table style="border-collapse:collapse;margin:0 0 16px" cellpadding="0" cellspacing="0">${fields.map(row).join('')}</table>`
+      : '<div style="margin:0 0 16px;color:#6b7280">הבוט לא שמר פרטים — ראה תמלול.</div>',
+    '<div style="font-weight:bold;margin:0 0 8px">תמלול</div>',
+    r.transcript.length ? r.transcript.map(turn).join('') : '<div style="color:#6b7280">אין תמלול.</div>',
+    '</div>',
+  ].join('');
+}
+
 export function reportSubject(r: RequestReport): string {
   const who = r.answers['caller_name'] ?? r.contactName ?? r.caller ?? 'מספר חסוי';
   const what = r.answers['message'] ?? r.answers['request'];
   const urgent = r.answers['urgency']?.includes('דחוף') && !r.answers['urgency'].includes('לא') ? 'דחוף · ' : '';
+  // With a headline the subject is scannable in the inbox; the message itself is one click away.
+  if (r.summary) return `${urgent}${r.summary} · ${who}`;
   return `${urgent}פנייה מ${who}${what ? `: ${what.length > 60 ? `${what.slice(0, 60)}…` : what}` : ''}`;
 }
 
@@ -80,9 +121,19 @@ export async function deliverReport(r: RequestReport, recordingDir: string | nul
     return;
   }
   if (config.stt.enabled && r.recording) {
-    const transcript = await transcribeCall(r.recording, r.transcript, log);
+    const transcript = await transcribeCall(
+      {
+        recording: r.recording,
+        callerRecording: recordingDir ? join(recordingDir, 'caller.wav') : null,
+        live: r.transcript,
+        names: [owner.name, r.contactName ?? ''],
+      },
+      log,
+    );
     if (transcript) r = { ...r, transcript };
   }
+  // After the transcription, so the headline is written from the better text.
+  if (config.stt.summary && config.gemini.apiKey) r = { ...r, summary: await summarizeCall(r.transcript, r.answers, log) };
   const text = formatReport(r);
   log.info({ report: text, answers: r.answers, recording: r.recording, owner: owner.id }, 'request report');
 
@@ -95,6 +146,7 @@ export async function deliverReport(r: RequestReport, recordingDir: string | nul
       contactName: r.contactName,
       startedAt: r.startedAt.toISOString(),
       durationMs: r.durationMs,
+      summary: r.summary,
       answers: r.answers,
       transcript: r.transcript,
       recording: r.recording,
@@ -127,7 +179,6 @@ async function emailReport(r: RequestReport, text: string, to: string, log: Logg
     secure: e.secure,
     ...(e.user && e.pass ? { auth: { user: e.user, pass: e.pass } } : {}),
   });
-  const html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   try {
     const info = await transport.sendMail({
       from: e.from ?? undefined,
@@ -136,7 +187,7 @@ async function emailReport(r: RequestReport, text: string, to: string, log: Logg
       subject: reportSubject(r),
       text,
       // Plain text renders left-to-right in most clients; Hebrew needs dir=rtl.
-      html: `<div dir="rtl" style="white-space:pre-wrap;font-family:Arial,sans-serif">${html}</div>`,
+      html: formatReportHtml(r),
       attachments: r.recording ? [{ filename: 'call.wav', path: r.recording }] : [],
     });
     log.info({ messageId: info.messageId, to }, 'request report emailed');

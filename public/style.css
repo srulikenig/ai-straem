@@ -101,6 +101,7 @@ h2 { font-size: 17px; margin: 0 0 12px; }
 label.field { display: block; }
 label.field > span { display: block; font-weight: 600; margin-bottom: 5px; }
 .hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.headline { font-size: 20px; font-weight: 700; margin-bottom: 2px; }
 
 input[type="text"], input[type="email"], input[type="password"], input[type="tel"], input[type="search"], select, textarea {
   width: 100%;

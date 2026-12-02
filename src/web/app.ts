@@ -12,7 +12,9 @@ import { normalizePhone, readContactsFile } from '../contacts.js';
 import {
   DEFAULT_GLOBAL_PROMPT,
   DEFAULT_USER_INSTRUCTIONS,
+  DEFAULT_OFF_SCRIPT,
   DEFAULT_VOICE,
+  identityOf,
   GLOBAL_PROMPT_KEY,
   globalPrompt,
   VOICES,
@@ -273,6 +275,11 @@ function settingsOf(u: User) {
     greetByName: u.greetByName,
     notifyEmail: u.notifyEmail,
     voice: u.voice || DEFAULT_VOICE,
+    knowledge: u.knowledge,
+    offScript: u.offScript,
+    identity: u.identity,
+    defaultOffScript: DEFAULT_OFF_SCRIPT,
+    defaultIdentity: identityOf({ ...u, identity: '' }),
     channel: { path: `${config.server.path}/${u.channelKey}`, secret: u.channelSecret },
     voices: VOICES,
     defaultInstructions: DEFAULT_USER_INSTRUCTIONS,
@@ -289,6 +296,10 @@ route('PUT', '/api/settings', 'user', ({ user, body }) => {
       greetByName: z.boolean(),
       notifyEmail: optionalEmail,
       voice: voiceId,
+      // Optional so a client that predates these fields cannot blank them.
+      knowledge: z.string().max(8000).optional(),
+      offScript: z.string().trim().max(300).optional(),
+      identity: z.string().trim().max(120).optional(),
     }),
     body,
   );

@@ -79,7 +79,7 @@ function copy(text, what) {
 const ROUTES = {
   requests: { title: 'פניות', view: viewRequests },
   contacts: { title: 'אנשי קשר', view: viewContacts },
-  settings: { title: 'הנחיה', view: viewSettings },
+  settings: { title: 'תסריט', view: viewSettings },
   admin: { title: 'ניהול', view: viewAdmin, admin: true },
   account: { title: 'החשבון שלי', view: viewAccount, hidden: true },
 };
@@ -202,7 +202,8 @@ async function viewRequests(main) {
     { class: 'card list' },
     requests.map((r) => {
       const who = r.answers.caller_name || r.contactName || r.caller || 'מספר חסוי';
-      const preview = r.answers.message || r.answers.request || r.firstWords || '—';
+      const detailText = r.answers.message || r.answers.request || r.firstWords || '—';
+      const preview = r.summary ? `${r.summary} · ${detailText}` : detailText;
       const item = h(
         'button',
         { class: `item${r.status === 'done' ? ' done' : ''}`, onclick: () => select(r.id, item) },
@@ -247,7 +248,7 @@ async function viewRequests(main) {
       h(
         'div',
         { class: 'row' },
-        h('div', {}, h('h2', {}, r.contactName || r.caller || 'מספר חסוי'), h('div', { class: 'hint' }, `${fmtDate(r.startedAt)} · ${fmtDur(r.durationMs)} דקות${r.emailed ? ' · נשלח במייל' : ''}`)),
+        h('div', {}, r.summary && h('div', { class: 'headline' }, r.summary), h('h2', {}, r.contactName || r.caller || 'מספר חסוי'), h('div', { class: 'hint' }, `${fmtDate(r.startedAt)} · ${fmtDur(r.durationMs)} דקות${r.emailed ? ' · נשלח במייל' : ''}`)),
         h('div', { class: 'spacer' }),
         r.caller && h('a', { class: 'btn ghost', href: `tel:${r.caller}` }, 'חיוג חוזר'),
         toggle,
@@ -328,7 +329,7 @@ async function viewContacts(main) {
 
   main.append(
     h('h1', {}, 'אנשי קשר'),
-    h('p', { class: 'sub' }, 'מתקשר שהמספר שלו כאן יזוהה בשמו בפנייה. אם הפעלת זאת בהנחיה, המענה גם יפנה אליו בשמו.'),
+    h('p', { class: 'sub' }, 'מתקשר שהמספר שלו כאן יזוהה בשמו בפנייה. אם הפעלת זאת בתסריט, המענה גם יפנה אליו בשמו.'),
     h('div', { class: 'card' }, h('h2', {}, 'הוספת איש קשר'), addForm),
     h(
       'div',
@@ -415,6 +416,9 @@ async function viewSettings(main) {
 
   const greeting = h('input', { type: 'text', value: s.greeting, placeholder: 'שלום, הגעתם לשירות ההודעות של ...' });
   const instructions = h('textarea', { class: 'tall', value: s.instructions });
+  const knowledge = h('textarea', { class: 'tall', value: s.knowledge, placeholder: 'שעות פעילות: ימים א׳–ה׳, 9:00–17:00.\nכתובת המשרד: ...\nאם שואלים על מחירים: המחירון נשלח במייל לפי בקשה.' });
+  const identity = h('input', { type: 'text', value: s.identity, placeholder: s.defaultIdentity });
+  const offScript = h('input', { type: 'text', value: s.offScript, placeholder: s.defaultOffScript });
   const greetByName = h('input', { type: 'checkbox', checked: s.greetByName });
   const voice = h('select', {}, s.voices.map((v) => h('option', { value: v.id, selected: v.id === s.voice }, v.label)));
   const notifyEmail = h('input', { type: 'email', value: s.notifyEmail, class: 'ltr', placeholder: 'name@example.com' });
@@ -430,22 +434,38 @@ async function viewSettings(main) {
           s = await api('PUT', '/api/settings', {
             greeting: greeting.value,
             instructions: instructions.value,
+            knowledge: knowledge.value,
+            identity: identity.value.trim(),
+            offScript: offScript.value.trim(),
             greetByName: greetByName.checked,
             voice: voice.value,
             notifyEmail: notifyEmail.value.trim(),
           });
-        }, 'ההנחיה נשמרה. היא תחול מהשיחה הבאה.');
+        }, 'התסריט נשמר. הוא יחול מהשיחה הבאה.');
       },
     },
-    h('label', { class: 'field' }, h('span', {}, 'משפט פתיחה'), greeting, h('div', { class: 'hint' }, 'המענה יאמר אותו בתחילת כל שיחה. ריק — הפתיחה תיקבע לפי ההנחיות.')),
+    h('label', { class: 'field' }, h('span', {}, 'משפט פתיחה'), greeting, h('div', { class: 'hint' }, 'המענה יאמר אותו בתחילת כל שיחה. ריק — הפתיחה תיקבע לפי התסריט.')),
     h(
       'label',
       { class: 'field' },
-      h('span', {}, 'הנחיות למענה'),
+      h('span', {}, 'שלבי השיחה'),
       instructions,
-      h('div', { class: 'hint' }, 'מה לשאול, אילו פרטים לקבל ואיך לסיים. לדוגמה: "קבל את ההודעה בצורה טכנית, בלי לחזור אחרי המתקשר. שאל אם לחזור למספר הזה או לאחר."'),
+      h('div', { class: 'hint' }, 'מה לשאול, באיזה סדר, אילו פרטים לקבל ואיך לסיים. המענה יבצע את השלבים כפי שנכתבו, בלי להוסיף עליהם. לדוגמה: "קבל את ההודעה בצורה טכנית, בלי לחזור אחרי המתקשר. שאל אם לחזור למספר הזה או לאחר."'),
     ),
-    h('div', { class: 'row' }, h('button', { class: 'btn link', type: 'button', onclick: () => (instructions.value = s.defaultInstructions) }, 'החזר להנחיה לדוגמה')),
+    h('div', { class: 'row' }, h('button', { class: 'btn link', type: 'button', onclick: () => (instructions.value = s.defaultInstructions) }, 'החזר לתסריט לדוגמה')),
+    h(
+      'label',
+      { class: 'field' },
+      h('span', {}, 'מידע שמותר למסור'),
+      knowledge,
+      h('div', { class: 'hint' }, 'רק מה שכתוב כאן המענה רשאי לומר כשהמתקשר שואל — ובדיוק כפי שנכתב. ריק — המענה לא מוסר שום מידע, רק רושם את הפנייה.'),
+    ),
+    h(
+      'div',
+      { class: 'grid2' },
+      h('label', { class: 'field' }, h('span', {}, 'איך המענה מציג את עצמו'), identity, h('div', { class: 'hint' }, 'זו התשובה היחידה לשאלה "מי אתה". ריק — ברירת המחדל שמוצגת בשדה.')),
+      h('label', { class: 'field' }, h('span', {}, 'מה לומר על שאלה שלא הוגדרה'), offScript, h('div', { class: 'hint' }, 'משפט קצר ומנומס. ריק — ברירת המחדל שמוצגת בשדה.')),
+    ),
     h('label', { class: 'check' }, greetByName, h('span', {}, 'לפנות בשמו למתקשר שנמצא באנשי הקשר', h('div', { class: 'hint' }, 'למשל "שלום שלמה". כבוי — המענה לא יראה שהוא מזהה את המתקשר.'))),
     h(
       'div',
@@ -453,7 +473,7 @@ async function viewSettings(main) {
       h('label', { class: 'field' }, h('span', {}, 'קול'), voice),
       h('label', { class: 'field' }, h('span', {}, 'מייל לקבלת פניות'), notifyEmail, h('div', { class: 'hint' }, 'כל פנייה תישלח לכאן עם ההקלטה. ריק — בלי מייל.')),
     ),
-    h('p', { class: 'notice' }, 'כללי המערכת שקבע המנהל גוברים תמיד על ההנחיות שלך: המענה רק רושם פניות, לא נותן מידע ולא מבצע פעולות.'),
+    h('p', { class: 'notice' }, 'המענה פועל רק לפי מה שהגדרת כאן. על כל דבר שלא הוגדר — שאלות כלליות, שיחת חולין, מי בנה אותו — הוא מסרב בנימוס וממשיך בתסריט. כללי המערכת שקבע המנהל גוברים תמיד.'),
     h('div', { class: 'row' }, save),
   );
 
@@ -491,7 +511,7 @@ async function viewSettings(main) {
     ),
   );
 
-  main.append(h('h1', {}, 'הנחיה'), h('p', { class: 'sub' }, 'איך המענה מתנהג בשיחות שמגיעות לקו שלך.'), form, channel);
+  main.append(h('h1', {}, 'תסריט'), h('p', { class: 'sub' }, 'כל מה שהמענה אומר ועושה בשיחות שמגיעות לקו שלך.'), form, channel);
 }
 
 /* -------------------------------- account ------------------------------- */

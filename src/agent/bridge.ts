@@ -216,6 +216,7 @@ export class CallBridge {
       callId: this.session.callId,
       startedAt: new Date(this.session.startedAt),
       durationMs: this.session.durationMs,
+      summary: null,
       answers: { ...this.session.answers },
       transcript: this.transcript,
       recording: recordingDir ? `${recordingDir}/call.wav` : null,

@@ -154,6 +154,7 @@ test('requests are private to their owner and can be marked done', async () => {
     contactName: 'שלמה לוי',
     startedAt: new Date().toISOString(),
     durationMs: 30_000,
+    summary: 'בקשת חזרה',
     answers: { message: 'תחזור אליי' },
     transcript: [{ role: 'caller', text: 'שלום' }],
     recording: null,
@@ -162,6 +163,7 @@ test('requests are private to their owner and can be marked done', async () => {
   const user = await login('user@example.test', 'user-password-1');
   const list = (await call('GET', '/api/requests', { cookie: user })).json.requests;
   assert.equal(list[0].answers.message, 'תחזור אליי');
+  assert.equal(list[0].summary, 'בקשת חזרה');
   assert.equal((await call('PATCH', `/api/requests/${rid}`, { cookie: user, body: { status: 'done' } })).status, 204);
   assert.equal((await call('GET', '/api/requests?status=new', { cookie: user })).json.requests.length, 0);
 
@@ -177,4 +179,58 @@ test('the admin edits the global prompt', async () => {
   const after = (await call('GET', '/api/admin/prompt', { cookie: admin })).json;
   assert.equal(after.isDefault, false);
   assert.equal(after.prompt, 'אתה רק רושם הודעות. אל תיתן מידע.');
+});
+
+test('a user manages the whole script, and an older client cannot blank the new fields', async () => {
+  const user = await login('user@example.test', 'user-password-1');
+  const before = (await call('GET', '/api/settings', { cookie: user })).json;
+  assert.equal(before.knowledge, '');
+  assert.match(before.defaultIdentity, /^העוזר האישי של /);
+  assert.ok(before.defaultOffScript);
+
+  const base = { instructions: before.instructions, greeting: before.greeting, greetByName: true, notifyEmail: '', voice: before.voice };
+  const saved = (
+    await call('PUT', '/api/settings', {
+      cookie: user,
+      body: { ...base, knowledge: 'שעות פעילות: 9 עד 17.', identity: ' המזכירות של המשרד ', offScript: 'בזה לא אוכל לעזור.' },
+    })
+  ).json;
+  assert.equal(saved.knowledge, 'שעות פעילות: 9 עד 17.');
+  assert.equal(saved.identity, 'המזכירות של המשרד');
+  assert.equal(saved.offScript, 'בזה לא אוכל לעזור.');
+
+  const kept = (await call('PUT', '/api/settings', { cookie: user, body: base })).json;
+  assert.equal(kept.knowledge, 'שעות פעילות: 9 עד 17.');
+  assert.equal(kept.identity, 'המזכירות של המשרד');
+
+  const tooLong = await call('PUT', '/api/settings', { cookie: user, body: { ...base, offScript: 'א'.repeat(301) } });
+  assert.equal(tooLong.status, 400);
+});
+
+test('a database from before the script fields is upgraded in place', async () => {
+  const { default: Database } = await import('better-sqlite3');
+  const { Store } = await import('../src/db.js');
+  const path = join(DIR, 'old.sqlite');
+  const old = new Database(path);
+  old.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1, password_hash TEXT NOT NULL, channel_key TEXT NOT NULL UNIQUE, channel_secret TEXT NOT NULL,
+      instructions TEXT NOT NULL DEFAULT '', greeting TEXT NOT NULL DEFAULT '', greet_by_name INTEGER NOT NULL DEFAULT 1,
+      notify_email TEXT NOT NULL DEFAULT '', voice TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE requests (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, call_id TEXT, caller TEXT, contact_name TEXT,
+      started_at TEXT NOT NULL, duration_ms INTEGER NOT NULL, answers TEXT NOT NULL, transcript TEXT NOT NULL, recording TEXT,
+      status TEXT NOT NULL DEFAULT 'new', emailed INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO users (email, name, role, password_hash, channel_key, channel_secret, instructions) VALUES ('o@example.test', 'ישן', 'user', 'h', 'k', 's', 'תסריט ישן');
+    INSERT INTO requests (user_id, started_at, duration_ms, answers, transcript) VALUES (1, '2026-01-01T00:00:00Z', 1000, '{}', '[]');
+  `);
+  old.close();
+
+  const store = new Store(path);
+  const u = store.getUserByEmail('o@example.test')!;
+  assert.equal(u.instructions, 'תסריט ישן');
+  assert.equal(u.knowledge, '');
+  assert.equal(store.listRequests(u.id)[0]!.summary, null);
+  assert.equal(store.updateUser(u.id, { knowledge: 'חדש' })!.knowledge, 'חדש');
+  store.db.close();
+  new Store(path).db.close(); // a second open must not try to add the columns again
 });

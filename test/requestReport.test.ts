@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatReport, hasRequest, reportSubject, type RequestReport } from '../src/agent/requestReport.js';
+
+process.env['AUTH_SECRET'] ??= 'x';
+process.env['MODE'] = 'echo';
+const { formatReport, formatReportHtml, hasRequest, reportSubject } = await import('../src/agent/requestReport.js');
+import type { RequestReport } from '../src/agent/requestReport.js';
 
 function report(over: Partial<RequestReport> = {}): RequestReport {
   return {
@@ -9,6 +13,7 @@ function report(over: Partial<RequestReport> = {}): RequestReport {
     callId: 'c1',
     startedAt: new Date('2026-10-23T07:00:00Z'),
     durationMs: 95_000,
+    summary: null,
     answers: {},
     transcript: [],
     recording: null,
@@ -57,4 +62,30 @@ test('a known contact is named in the header and the subject', () => {
   const r = report({ contactName: 'שלמה לוי', answers: { message: 'תחזור אליי' } });
   assert.ok(formatReport(r).startsWith('פנייה חדשה מ-שלמה לוי (0521234567)'));
   assert.equal(reportSubject(r), 'פנייה משלמה לוי: תחזור אליי');
+});
+
+test('the headline leads the report and the subject', () => {
+  const r = report({ summary: 'תיאום פגישה', answers: { caller_name: 'דוד', message: 'רוצה לקבוע', urgency: 'דחוף' } });
+  assert.ok(formatReport(r).startsWith('תיאום פגישה\n\nפנייה חדשה מ-0521234567'));
+  assert.equal(reportSubject(r), 'דחוף · תיאום פגישה · דוד');
+});
+
+test('the mail body puts the headline first, escapes what was said, and marks each speaker', () => {
+  const html = formatReportHtml(
+    report({
+      summary: 'בקשת חזרה',
+      answers: { message: '<b>תחזרו</b>' },
+      transcript: [
+        { role: 'bot', text: 'שלום' },
+        { role: 'caller', text: 'a & b' },
+      ],
+    }),
+  );
+  assert.match(html, /^<div dir="rtl"/);
+  assert.ok(html.indexOf('בקשת חזרה') < html.indexOf('פנייה חדשה'));
+  assert.match(html, /&lt;b&gt;תחזרו&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>תחזרו/);
+  assert.match(html, /a &amp; b/);
+  assert.ok(html.indexOf('מענה') < html.indexOf('מתקשר'));
+  assert.doesNotMatch(formatReportHtml(report()), /font-size:24px/);
 });

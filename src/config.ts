@@ -111,11 +111,14 @@ export const config = {
    * Post-call transcription of the recording. The live transcript guesses the
    * language per utterance and turns short Hebrew answers into Arabic or
    * French; a second pass over the whole call, told it is Hebrew, does not.
-   * Needs RECORD_DIR.
+   * Needs RECORD_DIR. Nobody is waiting on the line by now, so this can be a
+   * slower, stronger model than the live one.
    */
   stt: {
     enabled: bool('POST_CALL_TRANSCRIBE', true),
-    model: str('STT_MODEL', 'gemini-2.5-flash'),
+    model: str('STT_MODEL', 'gemini-4-hydrogen'),
+    /** A two-word headline for the report, written by the same model. */
+    summary: bool('CALL_SUMMARY', true),
   },
 
   audio: {

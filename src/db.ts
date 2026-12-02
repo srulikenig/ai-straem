@@ -26,6 +26,12 @@ export interface User {
   greetByName: boolean;
   notifyEmail: string;
   voice: string;
+  /** Facts the bot may give out, and nothing beyond them. */
+  knowledge: string;
+  /** Said to anything the script does not cover; empty uses the built-in line. */
+  offScript: string;
+  /** How the bot names itself; empty means "the personal assistant of <name>". */
+  identity: string;
   createdAt: string;
 }
 
@@ -50,6 +56,8 @@ export interface CallRequest {
   contactName: string | null;
   startedAt: string;
   durationMs: number;
+  /** Two or three words naming what the call was about; null when none was made. */
+  summary: string | null;
   answers: Record<string, string>;
   transcript: TranscriptTurn[];
   recording: string | null;
@@ -108,6 +116,14 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS requests_by_user ON requests (user_id, started_at DESC);
 `;
 
+/** Columns added after the first release; CREATE TABLE IF NOT EXISTS never adds them to an existing file. */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ['users', 'knowledge', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'off_script', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'identity', "TEXT NOT NULL DEFAULT ''"],
+  ['requests', 'summary', 'TEXT'],
+];
+
 const SESSION_DAYS = 30;
 
 type Row = Record<string, unknown>;
@@ -127,6 +143,9 @@ function toUser(r: Row): User {
     greetByName: r['greet_by_name'] === 1,
     notifyEmail: r['notify_email'] as string,
     voice: r['voice'] as string,
+    knowledge: r['knowledge'] as string,
+    offScript: r['off_script'] as string,
+    identity: r['identity'] as string,
     createdAt: r['created_at'] as string,
   };
 }
@@ -150,6 +169,7 @@ function toRequest(r: Row): CallRequest {
     contactName: r['contact_name'] as string | null,
     startedAt: r['started_at'] as string,
     durationMs: r['duration_ms'] as number,
+    summary: (r['summary'] as string | null) ?? null,
     answers: JSON.parse(r['answers'] as string) as Record<string, string>,
     transcript: JSON.parse(r['transcript'] as string) as TranscriptTurn[],
     recording: r['recording'] as string | null,
@@ -172,7 +192,7 @@ export interface NewUser {
 }
 
 export type UserPatch = Partial<
-  Pick<User, 'name' | 'role' | 'active' | 'instructions' | 'greeting' | 'greetByName' | 'notifyEmail' | 'voice' | 'passwordHash'>
+  Pick<User, 'name' | 'role' | 'active' | 'instructions' | 'greeting' | 'greetByName' | 'notifyEmail' | 'voice' | 'knowledge' | 'offScript' | 'identity' | 'passwordHash'>
 >;
 
 const USER_COLUMNS: Record<keyof UserPatch, string> = {
@@ -184,6 +204,9 @@ const USER_COLUMNS: Record<keyof UserPatch, string> = {
   greetByName: 'greet_by_name',
   notifyEmail: 'notify_email',
   voice: 'voice',
+  knowledge: 'knowledge',
+  offScript: 'off_script',
+  identity: 'identity',
   passwordHash: 'password_hash',
 };
 
@@ -197,6 +220,10 @@ export class Store {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.db.exec(SCHEMA);
+    for (const [table, column, definition] of ADDED_COLUMNS) {
+      const existing = this.db.pragma(`table_info(${table})`) as { name: string }[];
+      if (!existing.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   /* --------------------------------- users -------------------------------- */
@@ -340,10 +367,10 @@ export class Store {
   insertRequest(r: Omit<CallRequest, 'id' | 'status' | 'emailed'>): number {
     const info = this.db
       .prepare(
-        `INSERT INTO requests (user_id, call_id, caller, contact_name, started_at, duration_ms, answers, transcript, recording)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO requests (user_id, call_id, caller, contact_name, started_at, duration_ms, summary, answers, transcript, recording)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(r.userId, r.callId, r.caller, r.contactName, r.startedAt, r.durationMs, JSON.stringify(r.answers), JSON.stringify(r.transcript), r.recording);
+      .run(r.userId, r.callId, r.caller, r.contactName, r.startedAt, r.durationMs, r.summary, JSON.stringify(r.answers), JSON.stringify(r.transcript), r.recording);
     return Number(info.lastInsertRowid);
   }
 
