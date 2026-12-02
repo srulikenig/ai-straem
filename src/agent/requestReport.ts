@@ -106,6 +106,9 @@ export function reportSubject(r: RequestReport): string {
   return `${urgent}פנייה מ${who}${what ? `: ${what.length > 60 ? `${what.slice(0, 60)}…` : what}` : ''}`;
 }
 
+/** The headline a call gets when the caller hung up without leaving anything. */
+export const MISSED_CALL_SUMMARY = 'שיחה שנותקה';
+
 /** A call where the caller never spoke and nothing was saved is not a request. */
 export function hasRequest(r: RequestReport): boolean {
   return Object.keys(r.answers).length > 0 || r.transcript.some((t) => t.role === 'caller' && t.text.trim());
@@ -117,7 +120,25 @@ export function hasRequest(r: RequestReport): boolean {
  */
 export async function deliverReport(r: RequestReport, recordingDir: string | null, owner: User, log: Logger): Promise<void> {
   if (!hasRequest(r)) {
-    log.info('no request in this call; nothing to deliver');
+    // Still listed, so the owner sees who rang and hung up. No transcription
+    // and no email: there is nothing to read, and an inbox full of them is noise.
+    log.info('no request in this call; saving it as a missed call');
+    try {
+      getStore().insertRequest({
+        userId: owner.id,
+        callId: r.callId,
+        caller: r.caller,
+        contactName: r.contactName,
+        startedAt: r.startedAt.toISOString(),
+        durationMs: r.durationMs,
+        summary: MISSED_CALL_SUMMARY,
+        answers: r.answers,
+        transcript: r.transcript,
+        recording: r.recording,
+      });
+    } catch (err) {
+      log.error({ err }, 'failed to save the missed call');
+    }
     return;
   }
   if (config.stt.enabled && r.recording) {

@@ -203,7 +203,7 @@ async function viewRequests(main) {
     requests.map((r) => {
       const who = r.answers.caller_name || r.contactName || r.caller || 'מספר חסוי';
       const detailText = r.answers.message || r.answers.request || r.firstWords || '—';
-      const preview = r.summary ? `${r.summary} · ${detailText}` : detailText;
+      const preview = r.summary ? (detailText === '—' ? r.summary : `${r.summary} · ${detailText}`) : detailText;
       const item = h(
         'button',
         { class: `item${r.status === 'done' ? ' done' : ''}`, onclick: () => select(r.id, item) },
